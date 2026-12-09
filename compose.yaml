@@ -1,0 +1,27 @@
+# Linux: host networking keeps the ADS client's PLC return route valid.
+# This uses an existing NATS broker; set NATS_URL in the environment as needed.
+services:
+  driver:
+    image: createc/prism-jcs-gamma-driver:local
+    build: .
+    network_mode: host
+    init: true
+    stop_grace_period: 10s
+    restart: unless-stopped
+    environment:
+      NATS_URL: ${NATS_URL:-nats://127.0.0.1:4222}
+    volumes:
+      - ./config:/app/config:ro
+    command: ["--config", "/app/config/probes.yaml"]
+  dashboard:
+    image: createc/prism-jcs-gamma-driver:local
+    build: .
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    environment:
+      NATS_URL: ${NATS_URL:-nats://127.0.0.1:4222}
+    volumes:
+      - ./config:/app/config:ro
+    entrypoint: ["prism-jcs-gamma-dashboard"]
+    command: ["--config", "/app/config/probes.yaml", "--host", "127.0.0.1", "--port", "8080"]

@@ -1,0 +1,74 @@
+name: Native Prism and container
+
+# The dependency token is only used on an explicit trusted-repository invocation.
+# Pull requests run the public unit workflow without private source or secrets.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Require private dependency access
+        env:
+          PRISM_READ_TOKEN: ${{ secrets.PRISM_READ_TOKEN }}
+        run: test -n "$PRISM_READ_TOKEN"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Read recorded Prism revision
+        id: prism-pin
+        run: echo "sha=$(git rev-parse HEAD:external/prism)" >> "$GITHUB_OUTPUT"
+      - name: Fetch pinned Prism
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: createc-uk/Prism
+          ref: ${{ steps.prism-pin.outputs.sha }}
+          path: external/prism
+          token: ${{ secrets.PRISM_READ_TOKEN }}
+          submodules: false
+          persist-credentials: false
+      - name: Read required dependency revisions
+        id: dependency-pins
+        run: |
+          echo "nats=$(git -C external/prism rev-parse HEAD:deps/NatsWrapper)" >> "$GITHUB_OUTPUT"
+          echo "http=$(git -C external/prism rev-parse HEAD:deps/cpp-httplib)" >> "$GITHUB_OUTPUT"
+      - name: Fetch pinned NATS wrapper
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: createc-uk/NatsMessaging
+          ref: ${{ steps.dependency-pins.outputs.nats }}
+          path: external/prism/deps/NatsWrapper
+          token: ${{ secrets.PRISM_READ_TOKEN }}
+          persist-credentials: false
+      - name: Fetch pinned HTTP library
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: yhirose/cpp-httplib
+          ref: ${{ steps.dependency-pins.outputs.http }}
+          path: external/prism/deps/cpp-httplib
+          persist-credentials: false
+      - name: Confirm dependency pin
+        run: |
+          test "$(git -C external/prism rev-parse HEAD)" = "$(git rev-parse HEAD:external/prism)"
+      - name: Build native runtime
+        run: docker build -t prism-jcs-gamma:ci .
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.24.x'
+          cache: false
+      - name: Install isolated broker executable
+        run: go install github.com/nats-io/nats-server/v2@v2.11.1
+      - name: Exercise real native Prism and simulated probe
+        run: |
+          docker run --rm --entrypoint python \
+            -v "$PWD/tests:/tests:ro" \
+            -v "$(go env GOPATH)/bin/nats-server:/usr/local/bin/nats-server:ro" \
+            -e JCS_TEST_NATS_SERVER=/usr/local/bin/nats-server \
+            prism-jcs-gamma:ci -m unittest discover -s /tests -p test_prism_integration.py -v
+      - name: Validate shipped runtime configuration
+        run: docker run --rm prism-jcs-gamma:ci --config /app/config/probes.yaml --check-config

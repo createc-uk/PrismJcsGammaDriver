@@ -1,0 +1,79 @@
+syntax = "proto3";
+
+package createc.jcs_gamma.v1;
+
+// Zero always means unknown, including when a field is absent on the wire.
+enum HealthFlag {
+  HEALTH_UNKNOWN = 0;
+  HEALTH_OK = 1;
+  HEALTH_FAULT = 2;
+}
+
+enum AlarmState {
+  ALARM_UNKNOWN = 0;
+  ALARM_INACTIVE = 1;
+  ALARM_ACTIVE = 2;
+}
+
+enum DriverState {
+  STATE_UNKNOWN = 0;
+  STATE_WAITING = 1;
+  STATE_OK = 2;
+  STATE_WARNING = 3;
+  STATE_STALE = 4;
+  STATE_ERROR = 5;
+}
+
+message ProbeHealth {
+  HealthFlag overload = 1;
+  HealthFlag lifetime_counts = 2;
+  HealthFlag ht_fault = 3;
+  HealthFlag no_counts = 4;
+}
+
+// One accepted, CRC-checked (unless explicitly disabled) probe sample.
+// Dose fields are micro-sieverts per hour. Times are Unix nanoseconds at receipt.
+// A serial is text to preserve leading zeroes; all measurements are numeric.
+message DoseReading {
+  uint32 schema_version = 1;
+  string probe_id = 2;
+  string serial_number = 3;
+  uint64 sequence = 4;
+  uint64 timestamp_ns = 5;
+  double dose_rate_usvh = 6;
+  double average_dose_rate_usvh = 7;
+  double raw_dose_rate_usvh = 8;
+  uint32 sample_count = 9;
+  double calibration_factor = 10;
+  double threshold_usvh = 11;
+  double hysteresis_usvh = 12;
+  ProbeHealth health = 13;
+  AlarmState alarm = 14;
+  // Random process instance ID distinguishes restarts from reordered samples.
+  bytes instance_id = 15;
+}
+
+// Heartbeat and state changes. Receiving this does not make an old sample fresh.
+// Alarm is last known across data loss, UNKNOWN until the first valid sample.
+message ProbeStatus {
+  uint32 schema_version = 1;
+  string probe_id = 2;
+  uint64 timestamp_ns = 3;
+  DriverState state = 4;
+  AlarmState alarm = 5;
+  ProbeHealth health = 6;
+  string serial_number = 7;
+  uint64 last_sample_timestamp_ns = 8;
+  uint64 last_sequence = 9;
+  string detail = 10;
+  bytes instance_id = 11;
+}
+
+// Optional troubleshooting stream, disabled by default. Includes rejected frames.
+message RawFrame {
+  uint32 schema_version = 1;
+  string probe_id = 2;
+  uint64 timestamp_ns = 3;
+  bytes data = 4;
+  bytes instance_id = 5;
+}

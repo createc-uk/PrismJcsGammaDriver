@@ -1,0 +1,15 @@
+.git
+**/.git
+.venv
+**/__pycache__
+**/*.pyc
+build
+dist
+*.egg-info
+src/*.egg-info
+.test-results
+external/prism/build*
+external/prism/.verification*
+external/prism/deps/IceWrapper
+external/prism/bindings/python/prism/*.so
+external/prism/bindings/python/prism/*.pyd

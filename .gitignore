@@ -10,14 +10,13 @@ venv/
 .vscode/
 .idea/
 
-# Docker
-.dockerignore
-
 # OS
 Thumbs.db
 .DS_Store
 
-# ROS build artifacts (if built locally)
+# Build artifacts
 build/
-devel/
+dist/
+*.egg-info/
 logs/
+.test-results/

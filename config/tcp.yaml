@@ -1,0 +1,18 @@
+bus:
+  url: nats://127.0.0.1:4222
+connection:
+  mode: tcp
+  tcp_host: 127.0.0.1  # host.docker.internal for a Windows-hosted serial bridge.
+  tcp_port: 3241
+  read_timeout: 0.2
+stale_timeout: 5.0
+status_interval: 1.0
+retry_interval: 5.0
+probes:
+  - id: probe_1
+    topic_prefix: jcs.probe_1
+    name: Gamma Probe
+    verify_crc: true
+    calibration_factor: 1.0
+    dose_threshold_usvh: 150.0
+    alarm_hysteresis_usvh: 1.0

@@ -106,7 +106,7 @@
     <div class="masthead-inner">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></div>
-        <div><h1>Gamma Monitor</h1><div class="subtitle">RMS30 &middot; Radiation monitoring dashboard</div></div>
+        <div><h1>Gamma Monitor</h1><div class="subtitle">RMS30 &middot; Prism dose monitoring</div></div>
       </div>
       <div class="header-meta">
         <span id="connection" role="status">Connecting</span>
@@ -193,16 +193,18 @@
       const diagnostics = series.diagnostics;
       const freshDose = !failed && age !== null && age < latest.stale_timeout;
       const freshDiagnostics = !failed && diagnostics !== null && diagnostics.age_seconds + elapsed < latest.stale_timeout;
-      const healthAvailable = freshDose && freshDiagnostics && diagnostics.level < 2;
+      const healthAvailable = freshDose && freshDiagnostics && [2, 3].includes(diagnostics.state);
       const allOK = healthAvailable && Object.keys(healthLabels).every(key => diagnostics.flags[key] === "OK");
       const anyFault = healthAvailable && Object.keys(healthLabels).some(key => diagnostics.flags[key] === "FAULT");
       let label = age === null ? "Waiting for data" : "Data stale";
       let tone = age === null ? "neutral" : "stale";
       if (failed) { label = "Disconnected"; tone = "stale"; }
-      if (freshDose && freshDiagnostics) {
-        if (diagnostics.level >= 2 || anyFault) { label = "Probe fault"; tone = "fault"; }
-        else if (allOK && diagnostics.level === 0 && series.alarm_active === false) { label = "Healthy"; tone = "healthy"; }
-        else { label = diagnostics.level === 1 ? "Warning" : "Status incomplete"; tone = "warning"; }
+      if (freshDiagnostics) {
+        if (diagnostics.state === 5 || anyFault) { label = "Probe fault"; tone = "fault"; }
+        else if (diagnostics.state === 4) { label = "Data stale"; tone = "stale"; }
+        else if (diagnostics.state === 1) { label = "Waiting for fresh data"; tone = "stale"; }
+        else if (allOK && diagnostics.state === 2 && series.alarm_active === false) { label = "Healthy"; tone = "healthy"; }
+        else if (freshDose) { label = diagnostics.state === 3 ? "Warning" : "Status incomplete"; tone = "warning"; }
       } else if (freshDose && !failed) { label = "Health unavailable"; tone = "warning"; }
       if (series.alarm_active === true) {
         label = healthAvailable ? "Alarm active" : "Alarm (last known)";
@@ -270,7 +272,7 @@
         context.beginPath();
         let previous = null;
         samples.forEach(sample => {
-          if (previous === null || sample[0] - previous[0] > latest.stale_timeout) context.moveTo(x(sample[0]), y(sample[1]));
+          if (previous === null || sample[0] - previous[0] >= latest.stale_timeout) context.moveTo(x(sample[0]), y(sample[1]));
           else context.lineTo(x(sample[0]), y(sample[1]));
           previous = sample;
         });
@@ -336,7 +338,7 @@
           probe.flags[key].textContent = value === "OK" ? "OK" : value === "FAULT" ? "Fault" : "Unknown";
           probe.flags[key].title = value === null ? "Missing or stale health data" : healthLabels[key] + ": " + value;
         });
-        fields.source.textContent = series ? "ROS topic: " + series.topic : "No source assigned. Configure the viewer's _topics parameter.";
+        fields.source.textContent = series ? "Prism topic: " + series.topic : "No source assigned. Add this probe to the configuration file.";
         fields.diagnostics.textContent = diagnostics ? (state.freshDiagnostics ? "" : "Last known: ") + diagnostics.message : "No diagnostics received.";
       });
       document.getElementById("receiving").textContent = receiving;
