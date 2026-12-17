@@ -14,42 +14,73 @@ calibration, threshold hysteresis and four-probe dashboard are retained.
 
 ## Message interface
 
-Each configurable `topic_prefix` publishes:
+Each probe publishes the following NATS subjects under its configured `topic_prefix`.
+The table uses the first ADS probe's prefix, `jcs.import_drum`. The other ADS
+prefixes in `config/probes.yaml` are `jcs.llw_drum`, `jcs.hdri_drum` and
+`jcs.fuel_drum`. The serial and TCP examples use `jcs.probe_1`.
 
-| Default topic, probe 1 | Standard Prism type | Example |
+| Topic | Serialization | Description |
 |---|---|---|
-| `jcs.import_drum.Dose` | StringValue | `1.3` |
-| `jcs.import_drum.AverageDose` | StringValue | `0.39` |
-| `jcs.import_drum.Healthy` | BoolValue | `true` |
-| `jcs.import_drum.OverloadOK` | BoolValue | `true` |
-| `jcs.import_drum.LifetimeCountsOK` | BoolValue | `true` |
-| `jcs.import_drum.HTOK` | BoolValue | `true` |
-| `jcs.import_drum.CountsOK` | BoolValue | `true` |
-| `jcs.import_drum.Alarm` | BoolValue | `false` |
-| `jcs.import_drum.Status` | StringValue | `OK` |
-| `jcs.import_drum.Raw` | StringValue | Raw ASCII frame (optional) |
+| `jcs.import_drum.Dose` | Prism JSON `StringValue` | Latest calibrated dose rate as a decimal string in µSv/h. |
+| `jcs.import_drum.AverageDose` | Prism JSON `StringValue` | Mean of up to ten valid calibrated readings, as a decimal string in µSv/h. |
+| `jcs.import_drum.Healthy` | Prism JSON `BoolValue` | True when the reading is fresh and all four hardware health bits are OK. |
+| `jcs.import_drum.OverloadOK` | Prism JSON `BoolValue` | True when fresh and the probe reports no overload. |
+| `jcs.import_drum.LifetimeCountsOK` | Prism JSON `BoolValue` | True when fresh and the lifetime counts bit reports OK. |
+| `jcs.import_drum.HTOK` | Prism JSON `BoolValue` | True when fresh and the probe reports no HT fault. |
+| `jcs.import_drum.CountsOK` | Prism JSON `BoolValue` | True when fresh and the probe reports that counts are present. |
+| `jcs.import_drum.Alarm` | Prism JSON `BoolValue` | Dose-threshold alarm with hysteresis. |
+| `jcs.import_drum.Status` | Prism JSON `StringValue` | `WAITING`, `OK`, `WARNING`, `STALE` or `ERROR`. |
+| `jcs.import_drum.Raw` | Prism JSON `StringValue` | ASCII input frame, including rejected frames. Enable with the driver's `--publish-raw` flag. |
 
-Other default prefixes: `jcs.llw_drum`, `jcs.hdri_drum`, `jcs.fuel_drum`.
-Dose and average are decimal strings in µSv/h. Subscribe with standard
-Prism receivers, for example:
+Example wire payloads are `{"dataType":"StringValue","value":"1.3"}` and
+`{"dataType":"BoolValue","value":true}`.
 
-```bash
-json_string_receiver --name jcs.import_drum.Dose --display line
-json_bool_receiver --name jcs.import_drum.Healthy --display line
-```
-
-Dose and average are only published for fresh, validated frames. Health is
-true only when the probe is fresh and all four hardware health flags are OK.
-Each individual OK topic mirrors one of the four probe health bits: true means
-fresh and bit 1 (OK), false means bit 0 (fault) or unknown/unavailable. Use
-Status and receipt freshness to distinguish; never treat missing data as OK.
-Alarm is unpublished until a valid reading establishes it, then remains
-last-known during loss of data. Status is WAITING, OK, WARNING, STALE or ERROR.
-Status/health and a known alarm repeat periodically. Consumers must treat
-missing or stale messages as unknown, not zero or safe.
+Dose and average are published only for fresh, validated frames. An individual
+OK flag is false if its bit reports a fault or current health is unavailable.
+Alarm starts publishing after the first valid reading and retains its last
+known value during data loss. Status, health and a known alarm repeat
+periodically. Use Status and message receipt age to treat missing or stale
+values as unknown.
 
 Version 2 replaces the bespoke binary Reading/Status/Raw schema; no custom
 protobuf types or decoder are required. See [wire contract](docs/wire-contract.md).
+
+### Receive and send with Docker
+
+Use the standalone Prism image tagged `prism`, which includes
+`/app/bin/prism_app`. The driver and dashboard image ships the Prism Python
+binding. If you need to build the CLI image, initialize the submodules in
+[Docker](#docker) and run this from the driver project root:
+
+```bash
+docker build -t prism --build-arg PSM_MESSAGING_BACKENDS=nats --build-arg PSM_BUILD_TESTS=OFF --build-arg PSM_BUILD_TARGETS=prism_app external/prism
+```
+
+Run one receiver per topic. Replace `jcs.import_drum` with your probe's
+`topic_prefix`. The commands use Linux host networking and the default NATS
+broker at `localhost:4222`. For a different broker, add `--server` and `--port`
+with the host and port from the driver's effective NATS URL.
+
+```bash
+docker run --rm --network host prism /app/bin/prism_app receive --type StringValue --name jcs.import_drum.Dose --display line
+docker run --rm --network host prism /app/bin/prism_app receive --type StringValue --name jcs.import_drum.AverageDose --display line
+docker run --rm --network host prism /app/bin/prism_app receive --type BoolValue --name jcs.import_drum.Healthy --display line
+docker run --rm --network host prism /app/bin/prism_app receive --type BoolValue --name jcs.import_drum.OverloadOK --display line
+docker run --rm --network host prism /app/bin/prism_app receive --type BoolValue --name jcs.import_drum.LifetimeCountsOK --display line
+docker run --rm --network host prism /app/bin/prism_app receive --type BoolValue --name jcs.import_drum.HTOK --display line
+docker run --rm --network host prism /app/bin/prism_app receive --type BoolValue --name jcs.import_drum.CountsOK --display line
+docker run --rm --network host prism /app/bin/prism_app receive --type BoolValue --name jcs.import_drum.Alarm --display line
+docker run --rm --network host prism /app/bin/prism_app receive --type StringValue --name jcs.import_drum.Status --display line
+docker run --rm --network host prism /app/bin/prism_app receive --type StringValue --name jcs.import_drum.Raw --display line
+```
+
+The driver has no input subjects. To test a consumer, subscribe with the
+`jcs.test` prefix and send a sample of either type:
+
+```bash
+docker run --rm --network host prism /app/bin/prism_app send --type StringValue --name jcs.test.Dose --value 1.3 --display line
+docker run --rm --network host prism /app/bin/prism_app send --type BoolValue --name jcs.test.Healthy --value true --display line
+```
 
 ## Dependencies and build
 
