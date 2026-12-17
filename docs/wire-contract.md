@@ -1,6 +1,6 @@
 # Standard Prism topic contract
 
-One configurable prefix per probe (default `jcs.probe_1` to `jcs.probe_4`).
+One configurable prefix per probe (ADS defaults `jcs.import_drum`, `jcs.llw_drum`, `jcs.hdri_drum`, `jcs.fuel_drum`).
 No custom message types, input topics or trigger commands.
 
 | Suffix | Prism type | Meaning |

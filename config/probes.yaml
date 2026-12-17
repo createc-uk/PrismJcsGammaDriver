@@ -15,7 +15,7 @@ status_interval: 1.0
 retry_interval: 5.0
 probes:
   - id: probe_1
-    topic_prefix: jcs.probe_1
+    topic_prefix: jcs.import_drum
     name: Import Drum Probe
     expected_serial: "0157"
     ads_message_symbol: GVL_DoseProbes.sRawMessageA
@@ -25,7 +25,7 @@ probes:
     dose_threshold_usvh: 150.0
     alarm_hysteresis_usvh: 1.0
   - id: probe_2
-    topic_prefix: jcs.probe_2
+    topic_prefix: jcs.llw_drum
     name: LLW Drum Probe
     expected_serial: "0158"
     ads_message_symbol: GVL_DoseProbes.sRawMessageB
@@ -35,7 +35,7 @@ probes:
     dose_threshold_usvh: 150.0
     alarm_hysteresis_usvh: 1.0
   - id: probe_3
-    topic_prefix: jcs.probe_3
+    topic_prefix: jcs.hdri_drum
     name: HDRI Drum Probe
     expected_serial: "0155"
     ads_message_symbol: GVL_DoseProbes.sRawMessageC
@@ -45,7 +45,7 @@ probes:
     dose_threshold_usvh: 150.0
     alarm_hysteresis_usvh: 1.0
   - id: probe_4
-    topic_prefix: jcs.probe_4
+    topic_prefix: jcs.fuel_drum
     name: Fuel Drum Probe
     expected_serial: "0156"
     ads_message_symbol: GVL_DoseProbes.sRawMessageD

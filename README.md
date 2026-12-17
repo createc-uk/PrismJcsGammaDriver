@@ -18,20 +18,20 @@ Each configurable `topic_prefix` publishes:
 
 | Default topic, probe 1 | Standard Prism type | Example |
 |---|---|---|
-| `jcs.probe_1.Dose` | StringValue | `1.3` |
-| `jcs.probe_1.AverageDose` | StringValue | `0.39` |
-| `jcs.probe_1.Healthy` | BoolValue | `true` |
-| `jcs.probe_1.Alarm` | BoolValue | `false` |
-| `jcs.probe_1.Status` | StringValue | `OK` |
-| `jcs.probe_1.Raw` | StringValue | Raw ASCII frame (optional) |
+| `jcs.import_drum.Dose` | StringValue | `1.3` |
+| `jcs.import_drum.AverageDose` | StringValue | `0.39` |
+| `jcs.import_drum.Healthy` | BoolValue | `true` |
+| `jcs.import_drum.Alarm` | BoolValue | `false` |
+| `jcs.import_drum.Status` | StringValue | `OK` |
+| `jcs.import_drum.Raw` | StringValue | Raw ASCII frame (optional) |
 
-Other default prefixes: `jcs.probe_2`, `jcs.probe_3`, `jcs.probe_4`.
+Other default prefixes: `jcs.llw_drum`, `jcs.hdri_drum`, `jcs.fuel_drum`.
 Dose and average are decimal strings in µSv/h. Subscribe with standard
 Prism receivers, for example:
 
 ```bash
-json_string_receiver --name jcs.probe_1.Dose --display line
-json_bool_receiver --name jcs.probe_1.Healthy --display line
+json_string_receiver --name jcs.import_drum.Dose --display line
+json_bool_receiver --name jcs.import_drum.Healthy --display line
 ```
 
 Dose and average are only published for fresh, validated frames. Health is
