@@ -158,6 +158,58 @@ class TestNativePrismIntegration(unittest.TestCase):
                 feed.values.clear()
         return feeds
 
+    def test_dashboard_http_starts_before_broker_and_recovers(self):
+        import yaml
+
+        _stop_process(self.broker)
+        config_path = self.directory / "offline.yaml"
+        config_path.write_text(yaml.safe_dump({
+            "bus": {"url": self.url},
+            "retry_interval": 0.2,
+            "probes": [{"id": "probe_1", "topic_prefix": self.prefix}],
+        }))
+        http_port = _unused_port()
+        dashboard = self._spawn("offline-dashboard", [
+            sys.executable, "-c",
+            "from prism_jcs_gamma.cli import dashboard_main; raise SystemExit(dashboard_main())",
+            "--config", str(config_path), "--port", str(http_port),
+            "--prism-arg=--no-prism-core", "--prism-arg=--quiet",
+        ])
+        api = f"http://127.0.0.1:{http_port}/api/data"
+
+        def snapshot():
+            try:
+                with urlopen(api, timeout=0.3) as response:
+                    return json.load(response)
+            except (OSError, URLError):
+                return None
+
+        initial = self._wait_until(snapshot, process=dashboard, timeout=5)
+        self.assertIs(initial["broker_connected"], False)
+        self.assertEqual(initial["series"][0]["samples"], [])
+        self.broker = self._spawn("late-broker", [
+            shutil.which(NATS_EXECUTABLE), "-a", "127.0.0.1", "-p", str(self.port),
+        ])
+        self._wait_until(self._broker_listening, process=self.broker)
+
+        def connected():
+            data = snapshot()
+            return data and data["broker_connected"]
+
+        self._wait_until(connected, process=dashboard, timeout=12)
+        bus = self._bus()
+
+        def delivered():
+            bus.publish(self.prefix + ".Dose", "1.3")
+            bus.publish(self.prefix + ".Status", "OK")
+            data = snapshot()
+            return data and data["series"][0]["samples"]
+
+        self._wait_until(delivered, process=dashboard, timeout=5)
+        dashboard.terminate()
+        dashboard.wait(timeout=3)
+        self.assertEqual(dashboard.returncode, 0, self._log(dashboard))
+
     def test_standard_primitive_roundtrip(self):
         bus = self._bus()
         feeds = self._subscriptions(bus)

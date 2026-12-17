@@ -20,6 +20,10 @@ services:
   driver:
     <<: *runtime
     build: .
+    # Starting the driver also starts the local WebUI.
+    depends_on:
+      dashboard:
+        condition: service_started
     command: ["--config", "/app/config/live.yaml"]
   dashboard:
     <<: *runtime
@@ -27,3 +31,9 @@ services:
     pull_policy: never
     entrypoint: ["prism-jcs-gamma-dashboard"]
     command: ["--config", "/app/config/live.yaml", "--host", "127.0.0.1", "--port", "${JCS_DASHBOARD_PORT:-8081}"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${JCS_DASHBOARD_PORT:-8081}/api/data', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s

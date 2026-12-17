@@ -29,6 +29,7 @@ class DoseHistory:
         self.started_at = time.time()
         self.stale_timeout = config.stale_timeout
         self.lock = threading.Lock()
+        self.broker_connected = None
         self.probes = {probe.id: probe for probe in config.probes}
         self.records = {
             probe.id: {"samples": deque(maxlen=300), "averages": deque(maxlen=300),
@@ -73,6 +74,15 @@ class DoseHistory:
                 record["status"] = value
                 record["status_time"] = now
 
+    def set_broker_connected(self, connected):
+        with self.lock:
+            if self.broker_connected is not False and not connected:
+                for record in self.records.values():
+                    record["status"] = record["status_time"] = None
+                    record["healthy"] = record["health_time"] = None
+                    record["flags"].clear()
+            self.broker_connected = connected
+
     def snapshot(self):
         with self.lock:
             now = time.monotonic() - self.started
@@ -87,7 +97,7 @@ class DoseHistory:
                 health_age = None if record["health_time"] is None else now - record["health_time"]
                 fresh_status = status_age is not None and status_age < self.stale_timeout
                 fresh_health = health_age is not None and health_age < self.stale_timeout
-                valid = fresh_status and status in ("OK", "WARNING")
+                valid = self.broker_connected is not False and fresh_status and status in ("OK", "WARNING")
                 healthy = record["healthy"] if valid and fresh_health else None
                 flags = {"healthy": "OK" if healthy is True else "FAULT" if healthy is False else None}
                 for name, suffix in HEALTH_TOPICS.items():
@@ -109,7 +119,8 @@ class DoseHistory:
                     },
                 })
             return {"now": now, "started_at": self.started_at,
-                    "stale_timeout": self.stale_timeout, "series": series}
+                    "stale_timeout": self.stale_timeout, "broker_connected": self.broker_connected,
+                    "series": series}
 
 
 def make_server(history, page=None, port=8080, host="127.0.0.1"):
@@ -171,20 +182,32 @@ def attach_subscriptions(history, bus):
     return subscriptions
 
 
-def run(config, bus, stop_event, port=8080, host="127.0.0.1"):
-    """Run the viewer until stop_event; the caller owns the Prism connection."""
+def run(config, connect, stop_event, port=8080, host="127.0.0.1"):
+    """Serve HTTP immediately; retry the existing broker independently."""
     history = DoseHistory(config)
-    subscriptions = attach_subscriptions(history, bus)
+    history.set_broker_connected(False)
     server = make_server(history, port=port, host=host)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     LOG.info("Gamma dashboard: http://%s:%d", host, server.server_port)
     try:
-        stop_event.wait()
+        while not stop_event.is_set():
+            try:
+                with connect() as bus:
+                    attach_subscriptions(history, bus)
+                    history.set_broker_connected(True)
+                    # Recreate the subscriber if the connection is lost, even
+                    # when the native client's automatic retries are exhausted.
+                    while not stop_event.wait(0.25):
+                        if not bus.connection.is_connected():
+                            history.set_broker_connected(False)
+                            break
+            except (OSError, ValueError, RuntimeError, ImportError) as exc:
+                LOG.warning("Dashboard waiting for NATS: %s", exc)
+            finally:
+                history.set_broker_connected(False)
+            stop_event.wait(config.retry_interval)
     finally:
         server.shutdown()
         server.server_close()
         thread.join()
-        for subscription in subscriptions:
-            if subscription is not None and hasattr(subscription, "stop"):
-                subscription.stop()

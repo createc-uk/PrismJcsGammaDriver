@@ -191,7 +191,7 @@
       if (!series) return {label: latest ? "Not configured" : "Connecting", tone: "neutral", freshDose: false, healthAvailable: false};
       const age = series.age_seconds === null ? null : series.age_seconds + elapsed;
       const diagnostics = series.diagnostics;
-      const freshDiagnostics = !failed && diagnostics !== null && diagnostics.age_seconds + elapsed < latest.stale_timeout;
+      const freshDiagnostics = !failed && latest.broker_connected !== false && diagnostics !== null && diagnostics.age_seconds + elapsed < latest.stale_timeout;
       const freshDose = !failed && age !== null && age < latest.stale_timeout && freshDiagnostics && [2, 3].includes(diagnostics.state);
       const healthAvailable = freshDose && freshDiagnostics && [2, 3].includes(diagnostics.state);
       const allOK = healthAvailable && Object.keys(healthLabels).every(key => diagnostics.flags[key] === "OK");
@@ -355,9 +355,10 @@
         latest = await response.json();
         receivedAt = performance.now();
         failed = false;
-        connection.dataset.state = "connected";
-        connection.textContent = "Viewer connected";
-        connection.title = "Per-probe status is shown on each panel";
+        const brokerOffline = latest.broker_connected === false;
+        connection.dataset.state = brokerOffline ? "error" : "connected";
+        connection.textContent = brokerOffline ? "Waiting for NATS" : "Viewer connected";
+        connection.title = brokerOffline ? "WebUI is running; no broker connection yet" : "Per-probe status is shown on each panel";
       } catch (error) {
         failed = true;
         connection.dataset.state = "error";

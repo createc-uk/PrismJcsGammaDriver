@@ -169,10 +169,16 @@ docker compose up -d --build
 ```
 
 This builds a single driver image and starts the driver and dashboard using
-Linux host networking. Open **http://127.0.0.1:8081**. The dashboard subscribes
-to Prism only; there is one ADS client. No NATS service is created.
+Linux host networking. Open **http://localhost:8081** on the Docker host.
+Starting the driver also starts the dashboard. The WebUI is available even
+while NATS is offline, shows "Waiting for NATS" and retries the broker without
+closing the HTTP server. The dashboard subscribes to Prism only; there is one
+ADS client. No NATS service is created. The UI is loopback-only by default.
+Docker Desktop requires supported and enabled host networking; the default
+deployment is tested on Linux.
 
 ```bash
+docker compose ps
 docker compose logs -f driver dashboard
 docker compose down
 ```
