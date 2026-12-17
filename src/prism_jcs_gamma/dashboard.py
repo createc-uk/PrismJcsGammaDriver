@@ -12,6 +12,8 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+from .protocol import HEALTH_TOPICS
+
 
 LOG = logging.getLogger(__name__)
 STATE_LABELS = {
@@ -31,7 +33,7 @@ class DoseHistory:
         self.records = {
             probe.id: {"samples": deque(maxlen=300), "averages": deque(maxlen=300),
                        "healthy": None, "health_time": None, "alarm": None,
-                       "status": None, "status_time": None}
+                       "status": None, "status_time": None, "flags": {}}
             for probe in config.probes
         }
 
@@ -42,7 +44,7 @@ class DoseHistory:
             value = float(value)
             if not math.isfinite(value) or value < 0:
                 raise ValueError("Dose must be finite and non-negative")
-        elif field in ("Healthy", "Alarm"):
+        elif field in ("Healthy", "Alarm", *HEALTH_TOPICS.values()):
             if type(value) is not bool:
                 raise ValueError("Health/alarm must be BoolValue")
         elif field == "Status":
@@ -62,7 +64,12 @@ class DoseHistory:
                 record["health_time"] = now
             elif field == "Alarm":
                 record["alarm"] = value
+            elif field in HEALTH_TOPICS.values():
+                record["flags"][field] = (value, now)
             elif field == "Status":
+                # Clear the previous sample's flags across an invalid state.
+                if value not in ("OK", "WARNING"):
+                    record["flags"].clear()
                 record["status"] = value
                 record["status_time"] = now
 
@@ -82,6 +89,12 @@ class DoseHistory:
                 fresh_health = health_age is not None and health_age < self.stale_timeout
                 valid = fresh_status and status in ("OK", "WARNING")
                 healthy = record["healthy"] if valid and fresh_health else None
+                flags = {"healthy": "OK" if healthy is True else "FAULT" if healthy is False else None}
+                for name, suffix in HEALTH_TOPICS.items():
+                    value, received = record["flags"].get(suffix, (None, None))
+                    flags[name] = ("OK" if value else "FAULT") if (
+                        valid and received is not None and now - received < self.stale_timeout
+                    ) else None
                 series.append({
                     "probe_id": probe_id, "topic": probe.topic_prefix + ".Dose",
                     "probe_name": probe.name, "samples": list(samples),
@@ -91,7 +104,7 @@ class DoseHistory:
                     "diagnostics": None if status is None else {
                         "state": STATE_LABELS[status], "message": status,
                         "hardware_id": probe.expected_serial,
-                        "flags": {"healthy": "OK" if healthy is True else "FAULT" if healthy is False else None},
+                        "flags": flags,
                         "age_seconds": status_age,
                     },
                 })
@@ -146,7 +159,8 @@ def attach_subscriptions(history, bus):
     subscriptions = []
     for probe in history.probes.values():
         for suffix, value_type in (("Dose", str), ("AverageDose", str), ("Healthy", bool),
-                                   ("Alarm", bool), ("Status", str)):
+                                   ("Alarm", bool), ("Status", str),
+                                   *((suffix, bool) for suffix in HEALTH_TOPICS.values())):
             def received(value, probe_id=probe.id, field=suffix):
                 try:
                     history.record(probe_id, field, value)

@@ -7,6 +7,7 @@ from urllib.error import HTTPError
 from urllib.request import urlopen
 
 from prism_jcs_gamma import dashboard
+from prism_jcs_gamma.protocol import HEALTH_TOPICS
 
 
 def config():
@@ -59,6 +60,19 @@ class TestHistory(unittest.TestCase):
         self.assertIs(self.row()["alarm_active"], True)
         self.assertIsNone(self.row()["diagnostics"]["flags"]["healthy"])
 
+    def test_four_flags_show_individual_health_and_expire(self):
+        for i, suffix in enumerate(HEALTH_TOPICS.values()):
+            self.record(suffix, i != 2)
+        self.record("Status", "WARNING")
+        flags = self.row()["diagnostics"]["flags"]
+        self.assertEqual([flags[name] for name in HEALTH_TOPICS], ["OK", "OK", "FAULT", "OK"])
+        self.monotonic.return_value = 106.0
+        self.record("Status", "WARNING")
+        self.assertTrue(all(self.row()["diagnostics"]["flags"][name] is None for name in HEALTH_TOPICS))
+        self.record("HTOK", True)
+        self.record("Status", "ERROR")
+        self.assertIsNone(self.row()["diagnostics"]["flags"]["ht_fault"])
+
     def test_average_has_independent_receipt_age(self):
         self.record("Dose", "1.3")
         self.monotonic.return_value = 102.0
@@ -96,7 +110,9 @@ class TestHistory(unittest.TestCase):
             def subscribe(self, topic, callback, value_type):
                 callbacks[topic] = (callback, value_type)
         dashboard.attach_subscriptions(self.history, Bus())
-        self.assertEqual(len(callbacks), 10)
+        self.assertEqual(len(callbacks), 18)
+        for suffix in HEALTH_TOPICS.values():
+            self.assertIs(callbacks["gamma.probe1." + suffix][1], bool)
         self.assertIs(callbacks["gamma.probe1.Dose"][1], str)
         self.assertIs(callbacks["gamma.probe1.Alarm"][1], bool)
         callbacks["gamma.probe1.Dose"][0]("bad")

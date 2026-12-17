@@ -12,7 +12,14 @@ class HealthFlag(IntEnum):
     FAULT = 2
 
 
-HEALTH_NAMES = ("overload", "lifetime_counts", "ht_fault", "no_counts")
+# Order is the four health bits in the manufacturer's ASCII frame.
+HEALTH_TOPICS = {
+    "overload": "OverloadOK",
+    "lifetime_counts": "LifetimeCountsOK",
+    "ht_fault": "HTOK",
+    "no_counts": "CountsOK",
+}
+HEALTH_NAMES = tuple(HEALTH_TOPICS)
 MAX_FRAME_BYTES = 128
 _FRAME = re.compile(rb"\$06,([0-9]{4}),([01]{4}),([0-9]+(?:\.[0-9]+)?)\*([0-9a-fA-F]{4})")
 

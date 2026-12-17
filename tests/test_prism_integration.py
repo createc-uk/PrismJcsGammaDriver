@@ -140,14 +140,17 @@ class TestNativePrismIntegration(unittest.TestCase):
         return bus
 
     def _subscriptions(self, bus):
+        from prism_jcs_gamma.protocol import HEALTH_TOPICS
         feeds = {}
         for suffix, value_type in (("Dose", str), ("AverageDose", str), ("Status", str),
-                                   ("Healthy", bool), ("Alarm", bool)):
+                                   ("Healthy", bool), ("Alarm", bool),
+                                   *((suffix, bool) for suffix in HEALTH_TOPICS.values())):
             feed = feeds[suffix] = _Messages()
             bus.subscribe(self.prefix + "." + suffix, feed.receive, value_type)
         # Wait until all typed subscriptions receive a real native message.
         for suffix, value in (("Dose", "ready"), ("AverageDose", "ready"),
-                              ("Status", "ready"), ("Healthy", False), ("Alarm", False)):
+                              ("Status", "ready"), ("Healthy", False), ("Alarm", False),
+                              *((suffix, False) for suffix in HEALTH_TOPICS.values())):
             bus.publish(self.prefix + "." + suffix, value)
             feeds[suffix].wait_for(lambda received: received == value)
         for feed in feeds.values():
@@ -167,7 +170,7 @@ class TestNativePrismIntegration(unittest.TestCase):
             bus.publish(self.prefix + ".Dose", True)
 
     def test_tcp_driver_crc_freshness_dashboard_and_clean_sigterm(self):
-        from prism_jcs_gamma.protocol import crc_ccitt
+        from prism_jcs_gamma.protocol import HEALTH_TOPICS, crc_ccitt
         import yaml
 
         bus = self._bus()
@@ -233,10 +236,12 @@ class TestNativePrismIntegration(unittest.TestCase):
         feeds["Alarm"].wait_for(lambda value: value is True)
         feeds["Healthy"].wait_for(lambda value: value is True)
         statuses.wait_for(lambda value: value == "WARNING")
+        for suffix in HEALTH_TOPICS.values():
+            feeds[suffix].wait_for(lambda value: value is True)
 
         def dashboard_has_reading():
             value = snapshot()
-            return value if value and len(value["series"][0]["samples"]) == 1 and value["series"][0]["alarm_active"] is True else None
+            return value if value and len(value["series"][0]["samples"]) == 1 and value["series"][0]["alarm_active"] is True and value["series"][0]["diagnostics"] is not None and all(value["series"][0]["diagnostics"]["flags"][name] == "OK" for name in HEALTH_TOPICS) else None
 
         displayed = self._wait_until(dashboard_has_reading, process=dashboard)["series"][0]
         self.assertAlmostEqual(displayed["samples"][0][1], 246.8)
@@ -245,6 +250,8 @@ class TestNativePrismIntegration(unittest.TestCase):
         statuses.wait_for(lambda value: value == "STALE")
         self.assertTrue(feeds["Alarm"].snapshot()[-1])
         self.assertFalse(feeds["Healthy"].snapshot()[-1])
+        for suffix in HEALTH_TOPICS.values():
+            self.assertIs(feeds[suffix].snapshot()[-1], False)
         self.assertEqual(len(readings.snapshot()), 1)
 
         def dashboard_is_stale():

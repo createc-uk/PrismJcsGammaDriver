@@ -7,7 +7,7 @@ import threading
 import time
 
 from .core import AlarmState, ProbeState, ProbeStatus
-from .protocol import HealthFlag
+from .protocol import HEALTH_TOPICS, HealthFlag
 from .transports import make_transport
 
 LOG = logging.getLogger(__name__)
@@ -93,13 +93,22 @@ def run(config, bus, stop=None, *, publish_raw=False, transport=None):
         if state.alarm_state != AlarmState.UNKNOWN:
             publish(prefix + ".Alarm", state.alarm_state == AlarmState.ACTIVE)
         state.check_stale(time.monotonic())
+        fresh = state.state in (ProbeStatus.OK, ProbeStatus.WARNING)
+        for suffix, flag in zip(HEALTH_TOPICS.values(), state.health):
+            publish(prefix + "." + suffix, fresh and flag == HealthFlag.OK)
+        state.check_stale(time.monotonic())
         healthy = state.state in (ProbeStatus.OK, ProbeStatus.WARNING) and all(
             flag == HealthFlag.OK for flag in state.health
         )
         publish(prefix + ".Healthy", healthy)
         state.check_stale(time.monotonic())
-        if healthy and state.state == ProbeStatus.STALE:
-            publish(prefix + ".Healthy", False)
+        if fresh and state.state == ProbeStatus.STALE:
+            # Slow publication may cross the freshness boundary. Withdraw any
+            # positive individual flags before emitting the stale status.
+            for suffix in HEALTH_TOPICS.values():
+                publish(prefix + "." + suffix, False)
+            if healthy:
+                publish(prefix + ".Healthy", False)
         publish(prefix + ".Status", state.state.name)
 
     for probe_id in states:

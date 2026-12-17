@@ -21,6 +21,10 @@ Each configurable `topic_prefix` publishes:
 | `jcs.import_drum.Dose` | StringValue | `1.3` |
 | `jcs.import_drum.AverageDose` | StringValue | `0.39` |
 | `jcs.import_drum.Healthy` | BoolValue | `true` |
+| `jcs.import_drum.OverloadOK` | BoolValue | `true` |
+| `jcs.import_drum.LifetimeCountsOK` | BoolValue | `true` |
+| `jcs.import_drum.HTOK` | BoolValue | `true` |
+| `jcs.import_drum.CountsOK` | BoolValue | `true` |
 | `jcs.import_drum.Alarm` | BoolValue | `false` |
 | `jcs.import_drum.Status` | StringValue | `OK` |
 | `jcs.import_drum.Raw` | StringValue | Raw ASCII frame (optional) |
@@ -36,7 +40,9 @@ json_bool_receiver --name jcs.import_drum.Healthy --display line
 
 Dose and average are only published for fresh, validated frames. Health is
 true only when the probe is fresh and all four hardware health flags are OK.
-False includes unknown/unavailable health; use Status to distinguish.
+Each individual OK topic mirrors one of the four probe health bits: true means
+fresh and bit 1 (OK), false means bit 0 (fault) or unknown/unavailable. Use
+Status and receipt freshness to distinguish; never treat missing data as OK.
 Alarm is unpublished until a valid reading establishes it, then remains
 last-known during loss of data. Status is WAITING, OK, WARNING, STALE or ERROR.
 Status/health and a known alarm repeat periodically. Consumers must treat
@@ -175,7 +181,7 @@ prism-jcs-gamma-dashboard --config config/probes.yaml --port 8080
 
 Open **http://127.0.0.1:8080**. The dashboard subscribes to Prism; it never opens
 a second probe/ADS connection. It shows up to four panels with dose, the driver's
-average, configured threshold, alarm and aggregate health. Missing data is not zero.
+average, configured threshold, alarm and the four individual health flags. Missing data is not zero.
 The viewer ages measurements by local receipt time and marks non-fresh status as stale.
 
 HTTP binds to loopback by default. `--host` can change the bind address. Its

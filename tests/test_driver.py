@@ -7,11 +7,11 @@ from unittest.mock import patch
 
 from prism_jcs_gamma.config import from_mapping
 from prism_jcs_gamma.driver import read_source, run
-from prism_jcs_gamma.protocol import crc_ccitt
+from prism_jcs_gamma.protocol import HEALTH_TOPICS, crc_ccitt
 
 
-def frame(dose=200):
-    prefix = f"$06,0157,1111,{dose:.1f}*".encode()
+def frame(dose=200, health="1111"):
+    prefix = f"$06,0157,{health},{dose:.1f}*".encode()
     return prefix + f"{crc_ccitt(prefix):04X}".encode()
 
 
@@ -34,7 +34,8 @@ class MemoryBus:
 
 
 class OneReadingThenBlocked:
-    def __init__(self):
+    def __init__(self, health="1111"):
+        self.health = health
         self.sent = False
         self.closed = False
 
@@ -44,7 +45,7 @@ class OneReadingThenBlocked:
     def poll(self):
         if not self.sent:
             self.sent = True
-            return [("probe_1", frame())]
+            return [("probe_1", frame(health=self.health))]
         self.stop_event.wait(1)
         return []
 
@@ -76,6 +77,30 @@ class DriverTests(unittest.TestCase):
         self.assertTrue(all(type(m) in (bool, str) for _, m in bus.messages))
         stale = next(i for i, (t, m) in enumerate(bus.messages) if t.endswith(".Status") and m == "STALE")
         self.assertEqual([m for t, m in bus.messages[:stale] if t.endswith(".Healthy")][-1], False)
+
+    def test_individual_health_topics_preserve_bit_order_and_withdraw_on_stale(self):
+        # Each one-hot fault must affect exactly the corresponding named topic.
+        for index, suffix in enumerate(HEALTH_TOPICS.values()):
+            with self.subTest(suffix=suffix):
+                bits = "1111"[:index] + "0" + "1111"[index + 1:]
+                bus, transport, stop = MemoryBus(), OneReadingThenBlocked(bits), threading.Event()
+                thread = threading.Thread(target=run, args=(self.config(), bus, stop),
+                                          kwargs={"transport": transport})
+                thread.start()
+                try:
+                    self.assertTrue(bus.wait(lambda rows: any(
+                        t.endswith(".Status") and m == "STALE" for t, m in rows)))
+                finally:
+                    stop.set()
+                    thread.join(2)
+                self.assertFalse(thread.is_alive())
+                waiting = next(i for i, (t, m) in enumerate(bus.messages) if t.endswith(".Status") and m == "WAITING")
+                warning = next(i for i, (t, m) in enumerate(bus.messages) if t.endswith(".Status") and m == "WARNING")
+                stale = next(i for i, (t, m) in enumerate(bus.messages) if t.endswith(".Status") and m == "STALE")
+                for j, name in enumerate(HEALTH_TOPICS.values()):
+                    topic_suffix = "." + name
+                    for end, expected in ((waiting, False), (warning, j != index), (stale, False)):
+                        self.assertIs([m for t, m in bus.messages[:end] if t.endswith(topic_suffix)][-1], expected)
 
     def test_slow_publication_cannot_emit_a_fresh_ok_status_for_an_old_sample(self):
         bus, transport, stop = MemoryBus(delay_reading=0.2), OneReadingThenBlocked(), threading.Event()
