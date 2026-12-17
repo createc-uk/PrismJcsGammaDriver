@@ -153,7 +153,7 @@
   </template>
   <script>
     "use strict";
-    const healthLabels = {overload: "Overload", lifetime_counts: "Lifetime counts", ht_fault: "HT fault", no_counts: "No counts"};
+    const healthLabels = {healthy: "Probe health"};
     const clockFormat = {hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false};
     const connection = document.getElementById("connection");
     let latest = null;
@@ -191,8 +191,8 @@
       if (!series) return {label: latest ? "Not configured" : "Connecting", tone: "neutral", freshDose: false, healthAvailable: false};
       const age = series.age_seconds === null ? null : series.age_seconds + elapsed;
       const diagnostics = series.diagnostics;
-      const freshDose = !failed && age !== null && age < latest.stale_timeout;
       const freshDiagnostics = !failed && diagnostics !== null && diagnostics.age_seconds + elapsed < latest.stale_timeout;
+      const freshDose = !failed && age !== null && age < latest.stale_timeout && freshDiagnostics && [2, 3].includes(diagnostics.state);
       const healthAvailable = freshDose && freshDiagnostics && [2, 3].includes(diagnostics.state);
       const allOK = healthAvailable && Object.keys(healthLabels).every(key => diagnostics.flags[key] === "OK");
       const anyFault = healthAvailable && Object.keys(healthLabels).some(key => diagnostics.flags[key] === "FAULT");
@@ -311,7 +311,7 @@
         if (series && series.alarm_active === true) alarms++;
         const last = series && series.samples.length ? series.samples[series.samples.length - 1] : null;
         const average = series && series.average_samples.length ? series.average_samples[series.average_samples.length - 1] : null;
-        const freshAverage = series && !failed && series.average_age_seconds !== null && series.average_age_seconds + elapsed < latest.stale_timeout;
+        const freshAverage = series && state.freshDose && series.average_age_seconds !== null && series.average_age_seconds + elapsed < latest.stale_timeout;
         fields.dose.textContent = last ? last[1].toFixed(3) : "\u2014";
         fields.average.textContent = average ? average[1].toFixed(3) : "\u2014";
         fields.doseMetric.classList.toggle("metric-stale", !!last && !state.freshDose);
@@ -322,7 +322,7 @@
           ? series ? "No readings received" : "No source assigned" : "Last sample " + state.age.toFixed(1) + "s ago";
         const diagnostics = series ? series.diagnostics : null;
         const identified = diagnostics && Object.values(diagnostics.flags).some(value => value !== null);
-        fields.device.textContent = identified && diagnostics.hardware_id ? "S/N " + diagnostics.hardware_id : "Awaiting probe ID";
+        fields.device.textContent = identified && diagnostics.hardware_id ? "Expected S/N " + diagnostics.hardware_id : "Awaiting probe ID";
         fields.alarm.dataset.active = series && series.alarm_active === true ? "true" : "false";
         const alarmCurrent = state.healthAvailable;
         fields.alarm.textContent = !series || series.alarm_active === null ? "Alarm unknown"

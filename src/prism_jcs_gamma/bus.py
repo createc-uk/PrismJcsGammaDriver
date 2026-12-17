@@ -1,4 +1,4 @@
-"""Native Prism binary endpoints. No alternate messaging implementation."""
+"""Native Prism StringValue and BoolValue endpoints."""
 
 from importlib import import_module
 from urllib.parse import urlsplit
@@ -22,7 +22,7 @@ class PrismBus:
         self.senders = {}
         self.receivers = []
         self.app = prism.Application(
-            name, "JCS gamma probe binary messaging",
+            name, "JCS gamma probe messaging",
             [name, "--protocol", "nats", "--server", host,
              "--port", str(endpoint.port or 4222), *native_args],
         )
@@ -38,27 +38,37 @@ class PrismBus:
                 self.connection.close()
             raise ConnectionError("Cannot connect to the configured NATS server")
 
-    def publish(self, topic, message):
+    def _type(self, value_type):
+        from prism.types import StringValue, BoolValue
+        if value_type is str:
+            return StringValue
+        if value_type is bool:
+            return BoolValue
+        raise TypeError("Only standard Prism strings and booleans are supported")
+
+    def publish(self, topic, value):
         if not self.connection.is_connected():
             raise ConnectionError("NATS is disconnected")
-        sender = self.senders.get(topic)
-        if sender is None:
-            config = self.prism.BinarySenderConfig()
+        message_type = self._type(type(value))
+        if topic not in self.senders:
+            config = self.prism.TextSenderConfig()
             config.id = topic
             config.destination = topic
-            config.flushAfterSend = True
-            config.timeoutMs = 1000
-            sender = self.app.create_binary_sender(self.result, self.connection, config)
-            self.senders[topic] = sender
-        # Prism adds its native binary transport framing around these protobuf bytes.
-        sender.send(message.SerializeToString())
+            text_sender = self.app.create_text_sender(self.result, self.connection, config)
+            self.senders[topic] = (message_type, self.prism.JsonSender(message_type, text_sender))
+        expected, sender = self.senders[topic]
+        if expected is not message_type:
+            raise TypeError(f"Cannot change the Prism type of {topic}")
+        if sender.send(message_type(value=value)) is False:
+            raise ConnectionError(f"Prism send failed: {topic}")
 
-    def subscribe(self, topic, callback):
-        config = self.prism.BinaryReceiverConfig()
+    def subscribe(self, topic, callback, value_type=str):
+        config = self.prism.TextReceiverConfig()
         config.id = topic
         config.source = topic
-        receiver = self.app.create_binary_receiver(self.result, self.connection, config)
-        receiver.on_receive(lambda payload, source: callback(payload))
+        text_receiver = self.app.create_text_receiver(self.result, self.connection, config)
+        receiver = self.prism.JsonReceiver(self._type(value_type), text_receiver)
+        receiver.on_receive(lambda message, source: callback(message.value))
         receiver.start()
         self.receivers.append(receiver)
         return receiver

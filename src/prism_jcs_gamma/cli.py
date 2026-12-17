@@ -26,7 +26,7 @@ def _arguments(description, argv, dashboard=False):
         parser.add_argument("--port", type=int, default=8080)
         parser.add_argument("--host", default="127.0.0.1", help="HTTP bind address")
     else:
-        parser.add_argument("--publish-raw", action="store_true", help="Enable binary .Raw frame topics")
+        parser.add_argument("--publish-raw", action="store_true", help="Enable optional String .Raw frame topics")
     args = parser.parse_args(argv)
     logging.basicConfig(level=args.log_level, format="%(asctime)s %(levelname)s %(message)s")
     config = load_config(args.config)

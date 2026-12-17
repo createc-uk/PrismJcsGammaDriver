@@ -5,11 +5,9 @@ import logging
 import queue
 import threading
 import time
-import uuid
 
-from .core import ProbeState
-from .messages import reading_message, status_message
-from .proto import gamma_probe_pb2 as pb
+from .core import AlarmState, ProbeState, ProbeStatus
+from .protocol import HealthFlag
 from .transports import make_transport
 
 LOG = logging.getLogger(__name__)
@@ -72,9 +70,7 @@ def run(config, bus, stop=None, *, publish_raw=False, transport=None):
     stop = stop if stop is not None else threading.Event()
     transport = transport if transport is not None else make_transport(config.connection, config.probes)
     transport.stop_event = stop
-    instance_id = uuid.uuid4().bytes
     states = {probe.id: ProbeState(probe, config.stale_timeout) for probe in config.probes}
-    last_samples = {probe.id: 0 for probe in config.probes}
     events = queue.Queue(maxsize=256)
     reader = threading.Thread(target=read_source, args=(config, transport, events, stop),
                               name="probe-reader", daemon=True)
@@ -92,13 +88,19 @@ def run(config, bus, stop=None, *, publish_raw=False, transport=None):
 
     def publish_status(probe_id):
         state = states[probe_id]
-        # A preceding synchronous broker flush may have used most of the
-        # freshness window. Heartbeat time never overrides sample age.
+        prefix = state.config.topic_prefix
+        # Retain the last known alarm on stale/error; do not invent a startup alarm.
+        if state.alarm_state != AlarmState.UNKNOWN:
+            publish(prefix + ".Alarm", state.alarm_state == AlarmState.ACTIVE)
         state.check_stale(time.monotonic())
-        publish(state.config.topic_prefix + ".Status", status_message(
-            probe_id, state.status(time.monotonic()), time.time_ns(),
-            last_samples[probe_id], instance_id,
-        ))
+        healthy = state.state in (ProbeStatus.OK, ProbeStatus.WARNING) and all(
+            flag == HealthFlag.OK for flag in state.health
+        )
+        publish(prefix + ".Healthy", healthy)
+        state.check_stale(time.monotonic())
+        if healthy and state.state == ProbeStatus.STALE:
+            publish(prefix + ".Healthy", False)
+        publish(prefix + ".Status", state.state.name)
 
     for probe_id in states:
         publish_status(probe_id)
@@ -124,10 +126,8 @@ def run(config, bus, stop=None, *, publish_raw=False, transport=None):
                     probe_id, frame = event.payload
                     state = states[probe_id]
                     if publish_raw:
-                        publish(state.config.topic_prefix + ".Raw", pb.RawFrame(
-                            schema_version=1, probe_id=probe_id, timestamp_ns=event.timestamp_ns,
-                            data=frame, instance_id=instance_id,
-                        ))
+                        raw_text = frame.decode("ascii", errors="replace") if isinstance(frame, bytes) else frame
+                        publish(state.config.topic_prefix + ".Raw", raw_text)
                     # Never turn a queued old frame into a fresh measurement.
                     if time.monotonic() - event.monotonic >= config.stale_timeout:
                         state.mark_error("Input backlog exceeded stale_timeout")
@@ -138,9 +138,9 @@ def run(config, bus, stop=None, *, publish_raw=False, transport=None):
                         except ValueError as exc:
                             LOG.warning("Rejected frame for %s: %s", probe_id, exc)
                         else:
-                            last_samples[probe_id] = reading.unix_ns
-                            publish(state.config.topic_prefix + ".Reading",
-                                    reading_message(state.config, reading, instance_id))
+                            prefix = state.config.topic_prefix
+                            publish(prefix + ".Dose", str(reading.dose_usvh))
+                            publish(prefix + ".AverageDose", str(reading.average_usvh))
                         publish_status(probe_id)
             now = time.monotonic()
             for probe_id, state in states.items():

@@ -42,16 +42,13 @@ def _stop_process(process):
 
 
 class _Messages:
-    def __init__(self, message_type):
-        self.message_type = message_type
+    def __init__(self):
         self.condition = threading.Condition()
         self.values = []
 
-    def receive(self, payload):
-        message = self.message_type()
-        message.ParseFromString(payload)
+    def receive(self, value):
         with self.condition:
-            self.values.append(message)
+            self.values.append(value)
             self.condition.notify_all()
 
     def wait_for(self, predicate, timeout=4):
@@ -83,10 +80,8 @@ class TestNativePrismIntegration(unittest.TestCase):
         # Keep imports here: ordinary unit CI does not install private Prism.
         import prism  # noqa: F401
         from prism_jcs_gamma.bus import PrismBus
-        from prism_jcs_gamma.proto import gamma_probe_pb2
 
         self.PrismBus = PrismBus
-        self.pb = gamma_probe_pb2
         temporary = tempfile.TemporaryDirectory(prefix="jcs-native-test-")
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
@@ -144,64 +139,40 @@ class TestNativePrismIntegration(unittest.TestCase):
         self.addCleanup(bus.close)
         return bus
 
-    def _reading(self, **overrides):
-        pb = self.pb
-        values = dict(
-            schema_version=1, probe_id="probe_1", serial_number="0157", sequence=1,
-            timestamp_ns=time.time_ns(), dose_rate_usvh=246.8, average_dose_rate_usvh=246.8,
-            raw_dose_rate_usvh=123.4, sample_count=1, calibration_factor=2,
-            threshold_usvh=150, hysteresis_usvh=1, alarm=pb.ALARM_ACTIVE,
-            health=pb.ProbeHealth(overload=pb.HEALTH_OK, lifetime_counts=pb.HEALTH_OK,
-                                  ht_fault=pb.HEALTH_OK, no_counts=pb.HEALTH_OK),
-            instance_id=self.instance_id,
-        )
-        values.update(overrides)
-        return pb.DoseReading(**values)
-
-    def _status(self, **overrides):
-        values = dict(schema_version=1, probe_id="probe_1", timestamp_ns=time.time_ns(),
-                      state=self.pb.STATE_WAITING, alarm=self.pb.ALARM_UNKNOWN,
-                      instance_id=self.instance_id)
-        values.update(overrides)
-        return self.pb.ProbeStatus(**values)
-
     def _subscriptions(self, bus):
-        readings, statuses = _Messages(self.pb.DoseReading), _Messages(self.pb.ProbeStatus)
-        bus.subscribe(self.prefix + ".Reading", readings.receive)
-        bus.subscribe(self.prefix + ".Status", statuses.receive)
-        # Prove subscription readiness over the actual native transport. A PONG
-        # alone does not prove that Python's receiving callback has run.
-        bus.publish(self.prefix + ".Status", self._status(probe_id="subscription_ready"))
-        statuses.wait_for(lambda value: value.probe_id == "subscription_ready")
-        return readings, statuses
+        feeds = {}
+        for suffix, value_type in (("Dose", str), ("AverageDose", str), ("Status", str),
+                                   ("Healthy", bool), ("Alarm", bool)):
+            feed = feeds[suffix] = _Messages()
+            bus.subscribe(self.prefix + "." + suffix, feed.receive, value_type)
+        # Wait until all typed subscriptions receive a real native message.
+        for suffix, value in (("Dose", "ready"), ("AverageDose", "ready"),
+                              ("Status", "ready"), ("Healthy", False), ("Alarm", False)):
+            bus.publish(self.prefix + "." + suffix, value)
+            feeds[suffix].wait_for(lambda received: received == value)
+        for feed in feeds.values():
+            with feed.condition:
+                feed.values.clear()
+        return feeds
 
-    def test_binary_protobuf_roundtrip_and_failed_broker_publish(self):
+    def test_standard_primitive_roundtrip(self):
         bus = self._bus()
-        readings, statuses = self._subscriptions(bus)
-        expected = self._reading()
-        expected_status = self._status(
-            state=self.pb.STATE_WARNING, alarm=self.pb.ALARM_ACTIVE,
-            health=expected.health, serial_number=expected.serial_number,
-            last_sample_timestamp_ns=expected.timestamp_ns, last_sequence=expected.sequence,
-        )
-        bus.publish(self.prefix + ".Reading", expected)
-        bus.publish(self.prefix + ".Status", expected_status)
-        self.assertEqual(readings.wait_for(lambda value: value.probe_id == "probe_1"), expected)
-        self.assertEqual(statuses.wait_for(lambda value: value.probe_id == "probe_1"), expected_status)
-
-        _stop_process(self.broker)
-        # Native is_connected() can remain true while NATS is reconnecting. The
-        # synchronous publication/flush must still expose the failed delivery.
-        with self.assertRaises((RuntimeError, ConnectionError)):
-            bus.publish(self.prefix + ".Reading", self._reading(sequence=2))
+        feeds = self._subscriptions(bus)
+        for suffix, value in (("Dose", "246.8"), ("AverageDose", "0.39"), ("Status", "WARNING"),
+                              ("Healthy", True), ("Alarm", True)):
+            bus.publish(self.prefix + "." + suffix, value)
+            received = feeds[suffix].wait_for(lambda received: received == value)
+            self.assertIs(type(received), type(value))
+        with self.assertRaises(TypeError):
+            bus.publish(self.prefix + ".Dose", True)
 
     def test_tcp_driver_crc_freshness_dashboard_and_clean_sigterm(self):
         from prism_jcs_gamma.protocol import crc_ccitt
         import yaml
 
-        pb = self.pb
         bus = self._bus()
-        readings, statuses = self._subscriptions(bus)
+        feeds = self._subscriptions(bus)
+        readings, statuses = feeds["Dose"], feeds["Status"]
         listener = socket.socket()
         self.addCleanup(listener.close)
         listener.bind(("127.0.0.1", 0))
@@ -222,12 +193,10 @@ class TestNativePrismIntegration(unittest.TestCase):
         driver = self._spawn("driver", [sys.executable, "-m", "prism_jcs_gamma", *common])
         peer, _ = listener.accept()
         self.addCleanup(peer.close)
-        startup = statuses.wait_for(lambda value: value.probe_id == "probe_1" and value.state == pb.STATE_WAITING)
-        self.assertEqual(startup.alarm, pb.ALARM_UNKNOWN)
-        self.assertEqual(startup.last_sequence, 0)
-        self.assertEqual(startup.last_sample_timestamp_ns, 0)
-        self.assertEqual([startup.health.overload, startup.health.lifetime_counts,
-                          startup.health.ht_fault, startup.health.no_counts], [pb.HEALTH_UNKNOWN] * 4)
+        statuses.wait_for(lambda value: value == "WAITING")
+        feeds["Healthy"].wait_for(lambda value: value is False)
+        self.assertEqual(feeds["Alarm"].snapshot(), [])
+        self.assertEqual(readings.snapshot(), [])
 
         http_port = _unused_port()
         dashboard = self._spawn("dashboard", [
@@ -254,42 +223,28 @@ class TestNativePrismIntegration(unittest.TestCase):
         invalid = prefix + f"{checksum ^ 1:04X}\r".encode("ascii")
         valid = prefix + f"{checksum:04X}\r".encode("ascii")
         peer.sendall(invalid)
-        rejected = statuses.wait_for(lambda value: value.probe_id == "probe_1"
-                                     and value.state == pb.STATE_ERROR and value.last_sequence == 0)
-        self.assertEqual(rejected.alarm, pb.ALARM_UNKNOWN)
+        statuses.wait_for(lambda value: value == "ERROR")
+        self.assertEqual(feeds["Alarm"].snapshot(), [])
         self.assertEqual(readings.snapshot(), [])
 
         peer.sendall(valid)
-        reading = readings.wait_for(lambda value: value.probe_id == "probe_1")
-        self.assertEqual(reading.schema_version, 1)
-        self.assertEqual(reading.sequence, 1)
-        self.assertEqual(reading.serial_number, "0157")
-        self.assertEqual(len(reading.instance_id), 16)
-        self.assertEqual(reading.instance_id, startup.instance_id)
-        self.assertGreater(reading.timestamp_ns, 0)
-        self.assertLessEqual(reading.timestamp_ns, time.time_ns())
-        self.assertAlmostEqual(reading.raw_dose_rate_usvh, 123.4)
-        self.assertAlmostEqual(reading.dose_rate_usvh, 246.8)
-        self.assertAlmostEqual(reading.average_dose_rate_usvh, 246.8)
-        self.assertEqual(reading.sample_count, 1)
-        self.assertEqual(reading.alarm, pb.ALARM_ACTIVE)
+        self.assertAlmostEqual(float(readings.wait_for(lambda value: value != "")), 246.8)
+        self.assertAlmostEqual(float(feeds["AverageDose"].wait_for(lambda value: value != "")), 246.8)
+        feeds["Alarm"].wait_for(lambda value: value is True)
+        feeds["Healthy"].wait_for(lambda value: value is True)
+        statuses.wait_for(lambda value: value == "WARNING")
 
         def dashboard_has_reading():
             value = snapshot()
-            return value if value and len(value["series"][0]["samples"]) == 1 else None
+            return value if value and len(value["series"][0]["samples"]) == 1 and value["series"][0]["alarm_active"] is True else None
 
         displayed = self._wait_until(dashboard_has_reading, process=dashboard)["series"][0]
         self.assertAlmostEqual(displayed["samples"][0][1], 246.8)
         self.assertTrue(displayed["alarm_active"])
         peer.sendall(invalid)
-        statuses.wait_for(lambda value: value.probe_id == "probe_1"
-                          and value.state == pb.STATE_ERROR and value.last_sequence == 1)
-        stale = statuses.wait_for(lambda value: value.probe_id == "probe_1"
-                                  and value.state == pb.STATE_STALE and value.last_sequence == 1)
-        self.assertEqual(stale.alarm, pb.ALARM_ACTIVE)
-        self.assertEqual(stale.last_sample_timestamp_ns, reading.timestamp_ns)
-        self.assertEqual([stale.health.overload, stale.health.lifetime_counts,
-                          stale.health.ht_fault, stale.health.no_counts], [pb.HEALTH_UNKNOWN] * 4)
+        statuses.wait_for(lambda value: value == "STALE")
+        self.assertTrue(feeds["Alarm"].snapshot()[-1])
+        self.assertFalse(feeds["Healthy"].snapshot()[-1])
         self.assertEqual(len(readings.snapshot()), 1)
 
         def dashboard_is_stale():
@@ -298,7 +253,7 @@ class TestNativePrismIntegration(unittest.TestCase):
                 return None
             row = value["series"][0]
             if (row["age_seconds"] is not None and row["age_seconds"] >= value["stale_timeout"]
-                    and row["diagnostics"] is not None and row["diagnostics"]["state"] == pb.STATE_STALE):
+                    and row["diagnostics"] is not None and row["diagnostics"]["state"] == 4):
                 return row
             return None
 

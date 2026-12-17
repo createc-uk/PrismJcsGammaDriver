@@ -4,41 +4,46 @@ Prism driver for the **John Caunt Scientific RMS30-102ASx ASCII gamma probe**.
 Reads continuously from RS485/USB serial, a TCP serial bridge, or a Beckhoff PLC
 over ADS. A shared ADS connection supports up to four independently configured probes.
 
-Measurements and status use **binary protobuf through native Prism binary endpoints**.
-There are no Boolean or String measurement/control topics. The probe streams at
-approximately 1 Hz, so no trigger or acquisition command is needed.
+Measurements and status use standard Prism **StringValue** and **BoolValue**
+JSON messages. The probe streams continuously at approximately 1 Hz; there
+are no input topics or acquisition commands.
 
 Forked from [Aliyu Bala's JCS probe driver](https://github.com/aliyu-createc/jcs_gamma_probe_driver)
-at `adaf64a7de2a6f3da63e960df781da0be9e553a4`. The device protocol, ADS seqlock,
+including upstream devel commit `53a7bcc`. The device protocol, ADS seqlock,
 calibration, threshold hysteresis and four-probe dashboard are retained.
 
 ## Message interface
 
-Each configured `topic_prefix` has these outputs:
+Each configurable `topic_prefix` publishes:
 
-| Default topic, probe 1 | Protobuf type | Published when |
+| Default topic, probe 1 | Standard Prism type | Example |
 |---|---|---|
-| `jcs.probe_1.Reading` | `createc.jcs_gamma.v1.DoseReading` | Each fresh, accepted frame |
-| `jcs.probe_1.Status` | `createc.jcs_gamma.v1.ProbeStatus` | State changes, each reading and periodic heartbeat |
-| `jcs.probe_1.Raw` | `createc.jcs_gamma.v1.RawFrame` | Each received complete frame, only with `--publish-raw` |
+| `jcs.probe_1.Dose` | StringValue | `1.3` |
+| `jcs.probe_1.AverageDose` | StringValue | `0.39` |
+| `jcs.probe_1.Healthy` | BoolValue | `true` |
+| `jcs.probe_1.Alarm` | BoolValue | `false` |
+| `jcs.probe_1.Status` | StringValue | `OK` |
+| `jcs.probe_1.Raw` | StringValue | Raw ASCII frame (optional) |
 
-The other default prefixes are `jcs.probe_2`, `jcs.probe_3` and `jcs.probe_4`.
-All names are configurable in YAML. The driver has no input topics.
+Other default prefixes: `jcs.probe_2`, `jcs.probe_3`, `jcs.probe_4`.
+Dose and average are decimal strings in µSv/h. Subscribe with standard
+Prism receivers, for example:
 
-`DoseReading` contains the raw and calibrated dose rate, ten-valid-sample average,
-sample count, threshold and hysteresis, four typed health flags, alarm enum,
-serial number, sequence, process instance UUID and receipt timestamp. Dose values
-are `double`, in **µSv/h**. Sequence and Unix nanosecond timestamps are integers.
-The serial number remains text to preserve leading zeroes.
+```bash
+json_string_receiver --name jcs.probe_1.Dose --display line
+json_bool_receiver --name jcs.probe_1.Healthy --display line
+```
 
-`ProbeStatus` uses `WAITING`, `OK`, `WARNING`, `STALE` and `ERROR` states.
-Health is `UNKNOWN`, `OK` or `FAULT`; alarm is `UNKNOWN`, `INACTIVE` or `ACTIVE`.
-Startup is unknown. Loss of valid data preserves the last alarm and changes health
-to unknown. A fresh status heartbeat never refreshes the last measurement time.
-Status `detail` is a human-readable explanation, not a control value.
+Dose and average are only published for fresh, validated frames. Health is
+true only when the probe is fresh and all four hardware health flags are OK.
+False includes unknown/unavailable health; use Status to distinguish.
+Alarm is unpublished until a valid reading establishes it, then remains
+last-known during loss of data. Status is WAITING, OK, WARNING, STALE or ERROR.
+Status/health and a known alarm repeat periodically. Consumers must treat
+missing or stale messages as unknown, not zero or safe.
 
-See [the schema](proto/gamma_probe.proto) and
-[wire contract](docs/wire-contract.md). There is no image or spectrum payload.
+Version 2 replaces the bespoke binary Reading/Status/Raw schema; no custom
+protobuf types or decoder are required. See [wire contract](docs/wire-contract.md).
 
 ## Dependencies and build
 
@@ -47,7 +52,7 @@ Requires Python 3.10 or newer. Native Prism is pinned from `develop` as a Git su
 Access to Createc's private Prism and NatsMessaging repositories is required to
 build it. Only their pinned Git references are stored in this repository.
 
-Runtime dependencies are Prism, protobuf and PyYAML. Serial mode adds pyserial;
+Runtime dependencies are Prism and PyYAML. Serial mode adds pyserial;
 ADS mode adds pyads. The Docker image includes both transport extras. The native
 Prism Python extension currently requires OpenCV libraries even though this driver
 does not handle images. NATS is the only enabled Prism transport.
@@ -121,7 +126,7 @@ Run **one** of these commands for the intended connection. Do not run two ADS
 processes with the same client AMS Net ID. Set `expected_serial` to a quoted
 four-digit serial to detect incorrect probe-to-channel mappings.
 
-The four-probe config retains these installation settings:
+The example four-probe config retains these upstream installation settings. PLC symbol groups may differ per installation. On the PLC tested on 17 December 2026, the groups were instead `GVL_DoseProbeA` through `GVL_DoseProbeD`; set the corresponding message and counter symbols in your deployment YAML.
 
 | Probe | Name | Expected serial | ADS message / counter suffix |
 |---|---|---|---|
@@ -170,12 +175,12 @@ prism-jcs-gamma-dashboard --config config/probes.yaml --port 8080
 
 Open **http://127.0.0.1:8080**. The dashboard subscribes to Prism; it never opens
 a second probe/ADS connection. It shows up to four panels with dose, the driver's
-average, threshold, alarm and four health flags. Missing data is not zero.
-Stale samples retain their original timestamp and create gaps in the plot.
+average, configured threshold, alarm and aggregate health. Missing data is not zero.
+The viewer ages measurements by local receipt time and marks non-fresh status as stale.
 
 HTTP binds to loopback by default. `--host` can change the bind address. Its
 `/api/data` JSON is only a local presentation interface; all inter-process probe
-messages use the protobuf contract over Prism. The page has no external assets.
+messages use standard Prism types. The page has no external assets.
 
 ## Behaviour and configuration
 
@@ -199,24 +204,19 @@ messages use the protobuf contract over Prism. The page has no external assets.
 - Native Prism options can be passed explicitly with repeated
   `--prism-arg=...`; topic names come from this driver's YAML.
 
-The timestamp is the host's receipt time; the probe protocol does not provide an
-acquisition timestamp. Synchronise clocks between publishing and viewing hosts.
-Core NATS has no retained-message/durable-delivery guarantee. Status repeats, and
-the continuously streaming probe supplies new readings. Native transport may
-buffer during reconnect, so consumers must use receipt timestamps, instance IDs
-and sequences to detect delayed or repeated delivery.
+Core NATS has no retained-message/durable-delivery guarantee. The primitive
+topics have no shared timestamp or sequence; use local arrival age and Status
+to detect missing or stale data. Individual fields are not an atomic snapshot.
 
 ## Tests
 
 The public CI tests the protocol, independent probe state, serial/TCP framing,
-ADS seqlocks, configuration, protobuf contract and dashboard without needing
+ADS seqlocks, configuration, primitive topic contract and dashboard without needing
 private Prism source. For this subset, install the listed public test dependencies:
 
 ```bash
-python -m pip install 'protobuf>=4.25.3,<5' 'PyYAML>=6,<7' pyserial==3.5 grpcio-tools==1.62.3
+python -m pip install 'PyYAML>=6,<7' pyserial==3.5
 PYTHONPATH=src python -m unittest discover -s tests -v
-./scripts/generate_proto.sh
-git diff --exit-code -- src/prism_jcs_gamma/proto/gamma_probe_pb2.py
 ```
 
 With native Prism installed and `nats-server` available, enable the real transport

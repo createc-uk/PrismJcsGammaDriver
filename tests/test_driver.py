@@ -8,7 +8,6 @@ from unittest.mock import patch
 from prism_jcs_gamma.config import from_mapping
 from prism_jcs_gamma.driver import read_source, run
 from prism_jcs_gamma.protocol import crc_ccitt
-from prism_jcs_gamma.proto import gamma_probe_pb2 as pb
 
 
 def frame(dose=200):
@@ -23,7 +22,7 @@ class MemoryBus:
         self.delay_reading = delay_reading
 
     def publish(self, topic, message):
-        if topic.endswith(".Reading") and self.delay_reading:
+        if topic.endswith(".Dose") and self.delay_reading:
             time.sleep(self.delay_reading)
         with self.condition:
             self.messages.append((topic, message))
@@ -64,20 +63,19 @@ class DriverTests(unittest.TestCase):
         thread.start()
         try:
             self.assertTrue(bus.wait(lambda rows: any(
-                isinstance(message, pb.ProbeStatus) and message.state == pb.STATE_STALE
-                and message.last_sequence == 1 for _, message in rows)))
+                topic.endswith(".Status") and message == "STALE" for topic, message in rows)))
         finally:
             stop.set()
             thread.join(2)
         self.assertFalse(thread.is_alive())
         self.assertTrue(transport.closed)
-        readings = [m for _, m in bus.messages if isinstance(m, pb.DoseReading)]
-        self.assertEqual(len(readings), 1)
-        self.assertEqual(readings[0].dose_rate_usvh, 200)
-        stale = next(m for _, m in bus.messages if isinstance(m, pb.ProbeStatus) and m.state == pb.STATE_STALE)
-        self.assertEqual(stale.alarm, pb.ALARM_ACTIVE)
-        self.assertEqual(stale.health.overload, pb.HEALTH_UNKNOWN)
-        self.assertEqual(stale.last_sample_timestamp_ns, readings[0].timestamp_ns)
+        readings = [m for t, m in bus.messages if t.endswith(".Dose")]
+        self.assertEqual(readings, ["200.0"])
+        self.assertEqual([m for t, m in bus.messages if t.endswith(".AverageDose")], ["200.0"])
+        self.assertTrue(all(m is True for t, m in bus.messages if t.endswith(".Alarm")))
+        self.assertTrue(all(type(m) in (bool, str) for _, m in bus.messages))
+        stale = next(i for i, (t, m) in enumerate(bus.messages) if t.endswith(".Status") and m == "STALE")
+        self.assertEqual([m for t, m in bus.messages[:stale] if t.endswith(".Healthy")][-1], False)
 
     def test_slow_publication_cannot_emit_a_fresh_ok_status_for_an_old_sample(self):
         bus, transport, stop = MemoryBus(delay_reading=0.2), OneReadingThenBlocked(), threading.Event()
@@ -85,14 +83,13 @@ class DriverTests(unittest.TestCase):
                                   kwargs={"transport": transport})
         thread.start()
         try:
-            self.assertTrue(bus.wait(lambda rows: any(
-                isinstance(message, pb.ProbeStatus) and message.last_sequence == 1
-                for _, message in rows)))
+            self.assertTrue(bus.wait(lambda rows: any(t.endswith(".Status") and m == "STALE"
+                                                      for t, m in rows)))
         finally:
             stop.set()
             thread.join(2)
-        status = next(m for _, m in bus.messages if isinstance(m, pb.ProbeStatus) and m.last_sequence == 1)
-        self.assertEqual(status.state, pb.STATE_STALE)
+        self.assertNotIn("OK", [m for t, m in bus.messages if t.endswith(".Status")])
+        self.assertNotIn("WARNING", [m for t, m in bus.messages if t.endswith(".Status")])
 
     def test_missing_transport_dependency_fails_instead_of_reconnecting_forever(self):
         class MissingDependency:
