@@ -13,3 +13,6 @@ external/prism/.verification*
 external/prism/deps/IceWrapper
 external/prism/bindings/python/prism/*.so
 external/prism/bindings/python/prism/*.pyd
+
+probes.local.yaml
+.env

@@ -1,27 +1,29 @@
-# Linux: host networking keeps the ADS client's PLC return route valid.
-# This uses an existing NATS broker; set NATS_URL in the environment as needed.
+# Linux host networking: use the host's existing ADS route and NATS broker.
+# Copy config/probes.yaml to probes.local.yaml and configure the client AMS ID.
+x-runtime: &runtime
+  image: createc/prism-jcs-gamma-driver:local
+  network_mode: host
+  init: true
+  stop_grace_period: 10s
+  restart: unless-stopped
+  environment:
+    NATS_URL: ${NATS_URL:-}
+  volumes:
+    - type: bind
+      source: ${JCS_CONFIG:-./probes.local.yaml}
+      target: /app/config/live.yaml
+      read_only: true
+      bind:
+        create_host_path: false
+
 services:
   driver:
-    image: createc/prism-jcs-gamma-driver:local
+    <<: *runtime
     build: .
-    network_mode: host
-    init: true
-    stop_grace_period: 10s
-    restart: unless-stopped
-    environment:
-      NATS_URL: ${NATS_URL:-nats://127.0.0.1:4222}
-    volumes:
-      - ./config:/app/config:ro
-    command: ["--config", "/app/config/probes.yaml"]
+    command: ["--config", "/app/config/live.yaml"]
   dashboard:
-    image: createc/prism-jcs-gamma-driver:local
-    build: .
-    network_mode: host
-    init: true
-    restart: unless-stopped
-    environment:
-      NATS_URL: ${NATS_URL:-nats://127.0.0.1:4222}
-    volumes:
-      - ./config:/app/config:ro
+    <<: *runtime
+    # Reuse the driver's image; no separate native build or registry pull.
+    pull_policy: never
     entrypoint: ["prism-jcs-gamma-dashboard"]
-    command: ["--config", "/app/config/probes.yaml", "--host", "127.0.0.1", "--port", "8080"]
+    command: ["--config", "/app/config/live.yaml", "--host", "127.0.0.1", "--port", "${JCS_DASHBOARD_PORT:-8081}"]

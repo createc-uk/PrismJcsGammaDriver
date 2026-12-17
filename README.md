@@ -132,28 +132,65 @@ Run **one** of these commands for the intended connection. Do not run two ADS
 processes with the same client AMS Net ID. Set `expected_serial` to a quoted
 four-digit serial to detect incorrect probe-to-channel mappings.
 
-The example four-probe config retains these upstream installation settings. PLC symbol groups may differ per installation. On the PLC tested on 17 December 2026, the groups were instead `GVL_DoseProbeA` through `GVL_DoseProbeD`; set the corresponding message and counter symbols in your deployment YAML.
+The example four-probe config matches the AutoSAS PLC tested on 17 December 2026. PLC symbol groups may differ per installation; override both symbols per probe in the deployment YAML.
 
 | Probe | Name | Expected serial | ADS message / counter suffix |
 |---|---|---|---|
-| `probe_1` | Import Drum Probe | `0157` | `GVL_DoseProbes.sRawMessageA` / `nRxSequenceA` |
-| `probe_2` | LLW Drum Probe | `0158` | `GVL_DoseProbes.sRawMessageB` / `nRxSequenceB` |
-| `probe_3` | HDRI Drum Probe | `0155` | `GVL_DoseProbes.sRawMessageC` / `nRxSequenceC` |
-| `probe_4` | Fuel Drum Probe | `0156` | `GVL_DoseProbes.sRawMessageD` / `nRxSequenceD` |
+| `probe_1` | Import Drum Probe | `0157` | `GVL_DoseProbeA.sRawMessageA` / `nRxSequenceA` |
+| `probe_2` | LLW Drum Probe | `0158` | `GVL_DoseProbeB.sRawMessageB` / `nRxSequenceB` |
+| `probe_3` | HDRI Drum Probe | `0155` | `GVL_DoseProbeC.sRawMessageC` / `nRxSequenceC` |
+| `probe_4` | Fuel Drum Probe | `0156` | `GVL_DoseProbeD.sRawMessageD` / `nRxSequenceD` |
 
 The PLC endpoint is `172.31.1.100`, AMS ID `5.176.89.72.1.1`, runtime ADS port
 `851`. The configured client ID is `172.31.1.89.1.1`; change it and the PLC return
 route when running on another host. [ADS interface details](docs/protocol-and-ads.md).
 
-On Linux, the supplied Compose file uses host networking for the existing ADS
-return route and an existing NATS broker:
+### Quick start with Docker Compose (Linux)
+
+With Docker Compose v2 and Git access to the private dependencies:
 
 ```bash
-docker compose up --build driver dashboard
+git clone https://github.com/createc-uk/PrismJcsGammaDriver.git
+cd PrismJcsGammaDriver
+git submodule update --init external/prism
+git -C external/prism submodule update --init deps/NatsWrapper deps/cpp-httplib
+cp config/probes.yaml probes.local.yaml
+nano probes.local.yaml
 ```
 
-`./probe.sh start`, `./probe.sh rebuild` and `./plot.sh` are shortcuts for the same
-Compose services. Config is mounted read-only; restart the services after edits.
+Set the local AMS Net ID to this PC's registered identity, and check the PLC
+return route and source IP. Do not reuse the example ID on another active host.
+The local config is ignored by Git and mounted read-only in both services.
+Start your existing NATS broker separately. The default bus URL is localhost
+port 4222; edit the YAML or set `NATS_URL` if it is elsewhere.
+
+```bash
+docker compose up -d --build
+```
+
+This builds a single driver image and starts the driver and dashboard using
+Linux host networking. Open **http://127.0.0.1:8081**. The dashboard subscribes
+to Prism only; there is one ADS client. No NATS service is created.
+
+```bash
+docker compose logs -f driver dashboard
+docker compose down
+```
+
+Optional Compose settings (shell environment or a local `.env` file):
+
+| Variable | Default |
+|---|---|
+| `JCS_CONFIG` | `./probes.local.yaml` (must exist) |
+| `NATS_URL` | empty; use `bus.url` in the YAML |
+| `JCS_DASHBOARD_PORT` | `8081` (loopback only) |
+
+After editing the YAML, use `docker compose restart driver dashboard`.
+For a changed environment variable use `docker compose up -d` to recreate the
+containers. Do not run alongside another driver with the same ADS identity
+or another publisher on the same probe topics. `./probe.sh start`,
+`./probe.sh rebuild` and `./plot.sh` remain shortcuts for individual services.
+
 For direct serial in Docker, pass the device explicitly:
 
 ```bash

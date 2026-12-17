@@ -1,4 +1,5 @@
-# Existing four-probe ADS installation. Change the client identity/route for a new host.
+# Four-probe ADS mapping verified on the AutoSAS PLC.
+# Copy to probes.local.yaml and set a unique, registered client AMS ID before running.
 # Dose thresholds, hysteresis and reported readings use calibrated micro-sieverts/hour.
 bus:
   url: nats://127.0.0.1:4222
@@ -6,6 +7,7 @@ connection:
   mode: ads
   ads_host: "172.31.1.100"
   ads_ams_net_id: "5.176.89.72.1.1"
+  # Example only: replace with this host's registered AMS Net ID.
   ads_local_ams_net_id: "172.31.1.89.1.1"
   ads_port: 851
   ads_timeout_ms: 2000
@@ -18,8 +20,8 @@ probes:
     topic_prefix: jcs.import_drum
     name: Import Drum Probe
     expected_serial: "0157"
-    ads_message_symbol: GVL_DoseProbes.sRawMessageA
-    ads_counter_symbol: GVL_DoseProbes.nRxSequenceA
+    ads_message_symbol: GVL_DoseProbeA.sRawMessageA
+    ads_counter_symbol: GVL_DoseProbeA.nRxSequenceA
     verify_crc: true
     calibration_factor: 1.0
     dose_threshold_usvh: 150.0
@@ -28,8 +30,8 @@ probes:
     topic_prefix: jcs.llw_drum
     name: LLW Drum Probe
     expected_serial: "0158"
-    ads_message_symbol: GVL_DoseProbes.sRawMessageB
-    ads_counter_symbol: GVL_DoseProbes.nRxSequenceB
+    ads_message_symbol: GVL_DoseProbeB.sRawMessageB
+    ads_counter_symbol: GVL_DoseProbeB.nRxSequenceB
     verify_crc: true
     calibration_factor: 1.0
     dose_threshold_usvh: 150.0
@@ -38,8 +40,8 @@ probes:
     topic_prefix: jcs.hdri_drum
     name: HDRI Drum Probe
     expected_serial: "0155"
-    ads_message_symbol: GVL_DoseProbes.sRawMessageC
-    ads_counter_symbol: GVL_DoseProbes.nRxSequenceC
+    ads_message_symbol: GVL_DoseProbeC.sRawMessageC
+    ads_counter_symbol: GVL_DoseProbeC.nRxSequenceC
     verify_crc: true
     calibration_factor: 1.0
     dose_threshold_usvh: 150.0
@@ -48,8 +50,8 @@ probes:
     topic_prefix: jcs.fuel_drum
     name: Fuel Drum Probe
     expected_serial: "0156"
-    ads_message_symbol: GVL_DoseProbes.sRawMessageD
-    ads_counter_symbol: GVL_DoseProbes.nRxSequenceD
+    ads_message_symbol: GVL_DoseProbeD.sRawMessageD
+    ads_counter_symbol: GVL_DoseProbeD.nRxSequenceD
     verify_crc: true
     calibration_factor: 1.0
     dose_threshold_usvh: 150.0
